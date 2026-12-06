@@ -88,3 +88,13 @@ telegram-request-bot/
 - Data stays on the computer running the bot; it is not backed up or synchronized.
 - The bot stops responding when the computer or process is offline.
 - The owner manages requests through Telegram commands; there is no web dashboard.
+
+## Development checks
+
+Run the automated checks from the project folder with the virtual environment active:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The checks use a temporary SQLite database and cover request storage, ownership checks, status updates, and deletion. They do not connect to Telegram.

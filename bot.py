@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 from dotenv import load_dotenv
 from telegram import (
@@ -53,6 +55,20 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+@contextmanager
+def database_connection() -> Iterator[sqlite3.Connection]:
+    """Open a connection, commit successful work, and always close the file."""
+    connection = sqlite3.connect(DATABASE_PATH)
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def get_admin_id() -> int | None:
     """Return the configured owner ID, or None if it is missing or invalid."""
     raw_value = os.getenv("ADMIN_USER_ID", "").strip()
@@ -71,7 +87,7 @@ def get_admin_id() -> int | None:
 
 def initialize_database() -> None:
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS requests (
@@ -91,7 +107,7 @@ def initialize_database() -> None:
 
 def save_request(owner_id: int, title: str, description: str) -> int:
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         cursor = connection.execute(
             """
             INSERT INTO requests (owner_id, title, description, created_at)
@@ -103,7 +119,7 @@ def save_request(owner_id: int, title: str, description: str) -> int:
 
 
 def get_user_requests(owner_id: int, limit: int = 10) -> list[tuple]:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         return connection.execute(
             """
             SELECT id, title, status, created_at
@@ -117,7 +133,7 @@ def get_user_requests(owner_id: int, limit: int = 10) -> list[tuple]:
 
 
 def get_recent_requests(limit: int = 10) -> list[tuple]:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         return connection.execute(
             """
             SELECT id, owner_id, title, status, created_at
@@ -130,7 +146,7 @@ def get_recent_requests(limit: int = 10) -> list[tuple]:
 
 
 def get_request(request_id: int) -> tuple | None:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         return connection.execute(
             """
             SELECT id, owner_id, title, description, status, created_at
@@ -142,7 +158,7 @@ def get_request(request_id: int) -> tuple | None:
 
 
 def set_request_status(request_id: int, status: str) -> bool:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         cursor = connection.execute(
             "UPDATE requests SET status = ? WHERE id = ?",
             (status, request_id),
@@ -151,7 +167,7 @@ def set_request_status(request_id: int, status: str) -> bool:
 
 
 def delete_user_request(request_id: int, owner_id: int) -> bool:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    with database_connection() as connection:
         cursor = connection.execute(
             "DELETE FROM requests WHERE id = ? AND owner_id = ?",
             (request_id, owner_id),
@@ -495,8 +511,15 @@ def main() -> None:
         )
         return
 
-    initialize_database()
-    application = Application.builder().token(token).build()
+    try:
+        initialize_database()
+        application = Application.builder().token(token).build()
+    except (OSError, sqlite3.Error):
+        logger.exception("Could not initialize the local request database")
+        return
+    except TelegramError:
+        logger.exception("Could not create the bot application. Check the bot token.")
+        return
     conversation = ConversationHandler(
         entry_points=[
             CommandHandler("new", begin_request),
